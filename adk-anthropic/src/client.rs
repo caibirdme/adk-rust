@@ -13,7 +13,7 @@ use tokio::time::sleep;
 
 use crate::AccumulatingStream;
 use crate::backoff::ExponentialBackoff;
-use crate::base_url::validate_base_url;
+use crate::base_url::validate_model_url;
 use crate::client_logger::ClientLogger;
 use crate::error::{Error, Result};
 use crate::observability::{
@@ -92,6 +92,7 @@ pub struct Anthropic {
     api_key: String,
     client: ReqwestClient,
     base_url: String,
+    api_url: String,
     timeout: Duration,
     max_retries: usize,
     throughput_ops_sec: f64,
@@ -127,20 +128,18 @@ impl Anthropic {
 
     /// Resolve the effective base URL from an optional `ANTHROPIC_BASE_URL` value.
     ///
-    /// A value supplied through the environment is held to exactly the same rule
-    /// as one supplied through [`Anthropic::with_base_url`]: every request
-    /// attaches the API key, so an unencrypted endpoint would leak the
-    /// credential. When no value is supplied the default Anthropic API URL is
-    /// used.
+    /// A value supplied through the environment is validated by the same rules
+    /// as one supplied through [`Anthropic::with_base_url`]. When no value is
+    /// supplied the default Anthropic API URL is used.
     ///
     /// # Errors
     ///
-    /// Returns a validation error when the supplied value is not `https://` and
-    /// not `http://` with a loopback host.
+    /// Returns a validation error when the supplied value is not an absolute
+    /// `http://` or `https://` URL.
     fn resolve_base_url(env_value: Option<String>) -> Result<String> {
         match env_value {
             Some(value) => {
-                validate_base_url(&value)?;
+                validate_model_url(&value)?;
                 Ok(value)
             }
             None => Ok(DEFAULT_API_URL.to_string()),
@@ -158,10 +157,8 @@ impl Anthropic {
     ///
     /// # Errors
     ///
-    /// Returns a validation error when `ANTHROPIC_BASE_URL` is set to an
-    /// endpoint that would transmit the API key in cleartext — anything other
-    /// than `https://`, or `http://` with a loopback host (`localhost`,
-    /// `127.0.0.1`, `[::1]`). A misconfigured environment fails loudly rather
+    /// Returns a validation error when `ANTHROPIC_BASE_URL` is not an absolute
+    /// `http://` or `https://` URL. A misconfigured environment fails rather
     /// than silently falling back to the default URL.
     pub fn new(api_key: Option<String>) -> Result<Self> {
         let api_key = match api_key {
@@ -191,14 +188,16 @@ impl Anthropic {
         let cached_headers = Arc::new(Self::build_default_headers(&api_key)?);
 
         // Resolve base URL from environment variable, defaulting to the API URL.
-        // An env-provided value is validated here so the cleartext path closed on
-        // `with_base_url` cannot be reopened through the environment.
+        // Environment and builder configuration follow the same URL rules.
         let base_url = Self::resolve_base_url(env::var("ANTHROPIC_BASE_URL").ok())?;
+
+        let api_url = Self::build_url_from_base(&base_url, "messages");
 
         Ok(Self {
             api_key,
             client,
             base_url,
+            api_url,
             timeout,
             max_retries: 3,
             throughput_ops_sec: 1.0 / 60.0,
@@ -215,10 +214,8 @@ impl Anthropic {
     ///
     /// # Errors
     ///
-    /// Every request made by this client attaches the Anthropic API key, so the
-    /// base URL must be encrypted. Returns a validation error unless the URL uses
-    /// `https://`, or `http://` with a loopback host (`localhost`, `127.0.0.1`,
-    /// `[::1]`) for local development.
+    /// Returns a validation error unless the URL is an absolute `http://` or
+    /// `https://` URL.
     ///
     /// # Examples
     ///
@@ -238,14 +235,47 @@ impl Anthropic {
     /// # Ok::<(), adk_anthropic::Error>(())
     /// ```
     pub fn with_base_url(mut self, base_url: String) -> Result<Self> {
-        validate_base_url(&base_url)?;
+        validate_model_url(&base_url)?;
+        self.api_url = Self::build_url_from_base(&base_url, "messages");
         self.base_url = base_url;
         Ok(self)
     }
 
-    /// Return the effective API base URL used for message requests.
+    /// Set the complete URL used for Messages API requests.
+    ///
+    /// Unlike [`with_base_url`](Self::with_base_url), this URL is used as-is:
+    /// the client does not append `/v1/messages`. This supports routers whose
+    /// inference path does not follow Anthropic's public API layout.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error unless the URL is an absolute `http://` or
+    /// `https://` URL.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use adk_anthropic::Anthropic;
+    /// let client = Anthropic::new(Some("placeholder-api-key".to_string()))?
+    ///     .with_api_url("http://router.internal/custom/claude")?;
+    /// assert_eq!(client.api_url(), "http://router.internal/custom/claude");
+    /// # Ok::<(), adk_anthropic::Error>(())
+    /// ```
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Result<Self> {
+        let api_url = api_url.into();
+        validate_model_url(&api_url)?;
+        self.api_url = api_url;
+        Ok(self)
+    }
+
+    /// Return the API base URL used to derive default endpoint URLs.
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Return the complete URL used for Messages API requests.
+    pub fn api_url(&self) -> &str {
+        &self.api_url
     }
 
     /// Set a custom timeout for this client.
@@ -337,7 +367,14 @@ impl Anthropic {
     /// - Base: `https://api.minimax.io/anthropic`, endpoint: `messages` → `https://api.minimax.io/anthropic/v1/messages`
     /// - Base: `https://example.com/`, endpoint: `models` → `https://example.com/v1/models`
     fn build_url(&self, endpoint: &str) -> String {
-        let base = self.base_url.trim_end_matches('/');
+        if endpoint == "messages" {
+            return self.api_url.clone();
+        }
+        Self::build_url_from_base(&self.base_url, endpoint)
+    }
+
+    fn build_url_from_base(base_url: &str, endpoint: &str) -> String {
+        let base = base_url.trim_end_matches('/');
         format!("{}/v1/{}", base, endpoint)
     }
 
@@ -1233,6 +1270,7 @@ mod tests {
             api_key: "test".to_string(),
             client: ReqwestClient::new(),
             base_url: "http://localhost".to_string(),
+            api_url: "http://localhost/v1/messages".to_string(),
             timeout: Duration::from_secs(1),
             max_retries: 2,
             throughput_ops_sec: 1.0 / 60.0,
@@ -1267,6 +1305,7 @@ mod tests {
             api_key: "test".to_string(),
             client: ReqwestClient::new(),
             base_url: "http://localhost".to_string(),
+            api_url: "http://localhost/v1/messages".to_string(),
             timeout: Duration::from_secs(1),
             max_retries: 2,
             throughput_ops_sec: 1.0 / 60.0,
@@ -1299,6 +1338,7 @@ mod tests {
             api_key: "test".to_string(),
             client: ReqwestClient::new(),
             base_url: "http://localhost".to_string(),
+            api_url: "http://localhost/v1/messages".to_string(),
             timeout: Duration::from_secs(1),
             max_retries: 2,
             throughput_ops_sec: 1.0 / 60.0,
@@ -1332,6 +1372,7 @@ mod tests {
             api_key: "test".to_string(),
             client: ReqwestClient::new(),
             base_url: "http://localhost".to_string(),
+            api_url: "http://localhost/v1/messages".to_string(),
             timeout: Duration::from_secs(1),
             max_retries: 2,
             throughput_ops_sec: 1.0 / 60.0,
@@ -1482,6 +1523,32 @@ mod tests {
     }
 
     #[test]
+    fn custom_api_url_replaces_the_complete_messages_endpoint() {
+        let client = Anthropic::new(Some("test_key".to_string()))
+            .unwrap()
+            .with_api_url("http://router.internal.example.com/arbitrary/invoke".to_string())
+            .unwrap();
+
+        assert_eq!(client.api_url(), "http://router.internal.example.com/arbitrary/invoke");
+        assert_eq!(
+            client.build_url("messages"),
+            "http://router.internal.example.com/arbitrary/invoke"
+        );
+        assert_eq!(client.build_url("models"), "https://api.anthropic.com/v1/models");
+    }
+
+    #[test]
+    fn custom_api_url_rejects_invalid_urls() {
+        for url in ["not-a-url", "ftp://router.internal/custom/claude"] {
+            let err = Anthropic::new(Some("test_key".to_string()))
+                .unwrap()
+                .with_api_url(url)
+                .expect_err("invalid API URL must be rejected");
+            assert!(err.is_validation(), "expected validation error for {url}, got {err}");
+        }
+    }
+
+    #[test]
     fn build_url_custom_base_with_trailing_slash() {
         let client = Anthropic::new(Some("test_key".to_string()))
             .unwrap()
@@ -1524,19 +1591,12 @@ mod tests {
     }
 
     #[test]
-    fn with_base_url_rejects_cleartext_http() {
-        let err = Anthropic::new(Some("placeholder-api-key".to_string()))
+    fn with_base_url_accepts_non_loopback_http() {
+        let client = Anthropic::new(Some("placeholder-api-key".to_string()))
             .unwrap()
             .with_base_url("http://gateway.internal.example.com".to_string())
-            .expect_err("a non-loopback http base URL must be rejected");
-
-        assert!(err.is_validation(), "expected a validation error, got {err}");
-        let message = err.to_string();
-        assert!(
-            message.contains("unencrypted"),
-            "error should explain the cleartext risk, got: {message}"
-        );
-        assert!(message.contains("'http'"), "error should name the scheme, got: {message}");
+            .unwrap();
+        assert_eq!(client.base_url(), "http://gateway.internal.example.com");
     }
 
     #[test]
@@ -1545,7 +1605,7 @@ mod tests {
             let err = Anthropic::new(Some("placeholder-api-key".to_string()))
                 .unwrap()
                 .with_base_url(url.to_string())
-                .expect_err("non-https, non-loopback base URL must be rejected");
+                .expect_err("non-http base URL must be rejected");
             assert!(err.is_validation(), "expected a validation error for {url}, got {err}");
         }
     }
@@ -1580,39 +1640,32 @@ mod tests {
     }
 
     #[test]
-    fn env_base_url_rejects_cleartext_http() {
-        let err =
+    fn env_base_url_accepts_non_loopback_http() {
+        let resolved =
             Anthropic::resolve_base_url(Some("http://gateway.internal.example.com".to_string()))
-                .expect_err("a non-loopback http ANTHROPIC_BASE_URL must be rejected");
-
-        assert!(err.is_validation(), "expected a validation error, got {err}");
-        let message = err.to_string();
-        assert!(
-            message.contains("unencrypted"),
-            "error should explain the cleartext risk, got: {message}"
-        );
-        assert!(message.contains("'http'"), "error should name the scheme, got: {message}");
+                .unwrap();
+        assert_eq!(resolved, "http://gateway.internal.example.com");
     }
 
     #[test]
     fn env_base_url_rejects_non_http_schemes_and_garbage() {
         for url in ["ftp://files.example.com", "ws://gateway.example.com", "not-a-url"] {
             let err = Anthropic::resolve_base_url(Some(url.to_string()))
-                .expect_err("non-https, non-loopback ANTHROPIC_BASE_URL must be rejected");
+                .expect_err("non-http ANTHROPIC_BASE_URL must be rejected");
             assert!(err.is_validation(), "expected a validation error for {url}, got {err}");
         }
     }
 
     #[test]
-    fn with_base_url_and_timeout_rejects_cleartext_http() {
-        let err = Anthropic::new(Some("placeholder-api-key".to_string()))
+    fn with_base_url_and_timeout_accepts_non_loopback_http() {
+        let client = Anthropic::new(Some("placeholder-api-key".to_string()))
             .unwrap()
             .with_base_url_and_timeout(
                 "http://gateway.internal.example.com".to_string(),
                 Duration::from_secs(5),
             )
-            .expect_err("a non-loopback http base URL must be rejected");
-        assert!(err.is_validation(), "expected a validation error, got {err}");
+            .unwrap();
+        assert_eq!(client.base_url(), "http://gateway.internal.example.com");
     }
 
     #[test]
@@ -1657,6 +1710,7 @@ mod tests {
             api_key: "test".to_string(),
             client: ReqwestClient::new(),
             base_url: "http://localhost".to_string(),
+            api_url: "http://localhost/v1/messages".to_string(),
             timeout: Duration::from_secs(1),
             max_retries: 1,
             throughput_ops_sec: 1.0,

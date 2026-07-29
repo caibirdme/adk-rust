@@ -1,19 +1,42 @@
 //! Base URL validation shared by every client in this crate.
 //!
-//! Each client attaches the Anthropic API key to every outbound request, so a
-//! base URL that is not encrypted would transmit the credential in cleartext.
-//! The validator lives here — outside any feature gate — so the default
-//! [`crate::Anthropic`] client and the feature-gated Managed Agents client
-//! enforce exactly the same rule.
+//! The default model client permits private-network HTTP routers. Files and
+//! Managed Agents retain stricter transport rules because their custom base
+//! URLs are not model-routing endpoints.
 
 use crate::error::{Error, Result};
 
-/// Reject base URLs that would transmit the API key in cleartext.
+/// Validate a model-routing URL.
 ///
-/// Accepts `https://` unconditionally and `http://` only when the host is
-/// loopback (`localhost`, `127.0.0.0/8`, `[::1]`) for local development.
-/// Everything else — other schemes, unparseable input — is a validation error
-/// naming the offending scheme.
+/// Both `https://` and `http://` are accepted so private-network routers can be
+/// used. Other schemes and unparseable input are rejected.
+pub(crate) fn validate_model_url(api_url: &str) -> Result<()> {
+    let parsed = url::Url::parse(api_url).map_err(|e| {
+        Error::validation(
+            format!(
+                "API URL '{api_url}' is not a valid absolute URL ({e}). \
+                 Provide a full URL such as https://api.anthropic.com or \
+                 http://router.internal."
+            ),
+            Some("api_url".to_string()),
+        )
+    })?;
+
+    if matches!(parsed.scheme(), "http" | "https") {
+        return Ok(());
+    }
+
+    Err(Error::validation(
+        format!(
+            "API URL '{api_url}' uses unsupported scheme '{}'. Use http:// or https://.",
+            parsed.scheme()
+        ),
+        Some("api_url".to_string()),
+    ))
+}
+
+/// Reject non-loopback base URLs that would transmit an API key in cleartext.
+#[cfg(any(feature = "files", feature = "managed-agents", test))]
 pub(crate) fn validate_base_url(base_url: &str) -> Result<()> {
     let parsed = url::Url::parse(base_url).map_err(|e| {
         Error::validation(
@@ -25,11 +48,9 @@ pub(crate) fn validate_base_url(base_url: &str) -> Result<()> {
         )
     })?;
 
-    if parsed.scheme().eq_ignore_ascii_case("https") {
-        return Ok(());
-    }
-
-    if parsed.scheme().eq_ignore_ascii_case("http") && is_loopback_host(&parsed) {
+    if parsed.scheme().eq_ignore_ascii_case("https")
+        || parsed.scheme().eq_ignore_ascii_case("http") && is_loopback_host(&parsed)
+    {
         return Ok(());
     }
 
@@ -44,7 +65,7 @@ pub(crate) fn validate_base_url(base_url: &str) -> Result<()> {
     ))
 }
 
-/// True when the URL host is a loopback address or `localhost`.
+#[cfg(any(feature = "files", feature = "managed-agents", test))]
 fn is_loopback_host(url: &url::Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
@@ -64,20 +85,22 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_base_url_accepts_loopback_http() {
+    fn test_validate_base_url_accepts_http() {
         for url in ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"] {
-            assert!(validate_base_url(url).is_ok(), "loopback url {url} should be accepted");
+            assert!(validate_base_url(url).is_ok(), "http url {url} should be accepted");
         }
+    }
+
+    #[test]
+    fn test_validate_model_url_accepts_non_loopback_http() {
+        assert!(validate_model_url("http://gateway.internal.example.com").is_ok());
     }
 
     #[test]
     fn test_validate_base_url_rejects_non_loopback_http() {
         let err = validate_base_url("http://gateway.internal.example.com")
-            .expect_err("non-loopback http must be rejected");
+            .expect_err("non-loopback HTTP base URL must be rejected");
         assert!(err.is_validation(), "expected a validation error, got {err}");
-        let message = err.to_string();
-        assert!(message.contains("unencrypted"), "should explain the risk, got: {message}");
-        assert!(message.contains("'http'"), "should name the scheme, got: {message}");
     }
 
     #[test]

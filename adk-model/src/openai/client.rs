@@ -32,6 +32,9 @@ impl OpenAIClient {
         if let Some(base_url) = config.base_url {
             compat_config = compat_config.with_base_url(base_url);
         }
+        if let Some(api_url) = config.api_url {
+            compat_config = compat_config.with_api_url(api_url);
+        }
         if let Some(org_id) = config.organization_id {
             compat_config = compat_config.with_organization(org_id);
         }
@@ -268,5 +271,19 @@ impl Llm for AzureOpenAIClient {
         };
 
         Ok(crate::usage_tracking::with_usage_tracking(Box::pin(stream), usage_span))
+    }
+}
+
+#[cfg(test)]
+mod api_url_tests {
+    use super::*;
+
+    #[test]
+    fn openai_config_passes_the_complete_api_url_to_the_compatible_client() {
+        let config = OpenAIConfig::new("test-key", "test-model")
+            .with_api_url("http://router.internal/arbitrary/openai");
+        let client = OpenAIClient::new(config).expect("client creation failed");
+
+        assert_eq!(client.inner.api_url(), "http://router.internal/arbitrary/openai");
     }
 }

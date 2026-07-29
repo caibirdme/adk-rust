@@ -157,7 +157,16 @@ let config = OpenAIResponsesConfig::new("sk-...", "gpt-4.1-mini")
 // Custom base URL (for proxies or compatible APIs)
 let config = OpenAIResponsesConfig::new("sk-...", "gpt-4.1-mini")
     .with_base_url("https://my-proxy.example.com/v1");
+
+// Complete endpoint (for routers with a non-standard path)
+let config = OpenAIResponsesConfig::new("router-key", "router-model")
+    .with_api_url("http://router.internal/custom/invoke");
 ```
+
+`with_base_url` appends the standard `/responses` path. `with_api_url` takes
+precedence and uses the complete endpoint without adding a suffix. Both HTTP
+and HTTPS are supported, including private-network routers without TLS
+termination.
 
 ### Reasoning Models
 

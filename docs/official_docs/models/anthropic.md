@@ -82,12 +82,21 @@ assert_eq!(client.base_url(), "https://api.minimax.io/anthropic");
 
 When unset, the client uses Anthropic's public API (`https://api.anthropic.com`).
 
-`with_base_url` returns `Result` because the client attaches the Anthropic API key
-to every request. Only `https://`, or `http://` with a loopback host
-(`localhost`, `127.0.0.1`, `[::1]`) for local development, is accepted — anything
-else is rejected as a validation error rather than silently sending the key in
-cleartext. The same rule applies to `AnthropicConfig::with_base_url`, which is
-validated when `AnthropicClient::new` builds the underlying client.
+Routers do not always expose Anthropic's `/v1/messages` path. Set the complete
+Messages API URL to prevent the client from appending any suffix:
+
+```rust
+use adk_model::anthropic::{AnthropicClient, AnthropicConfig};
+
+let model = AnthropicClient::new(
+    AnthropicConfig::new(api_key, "claude-sonnet-4-6")
+        .with_api_url("http://router.internal/custom/claude/invoke"),
+)?;
+```
+
+`with_base_url` and `with_api_url` accept absolute HTTP and HTTPS URLs. HTTP
+support covers private-network routers that do not terminate TLS; unsupported
+schemes and malformed URLs return a validation error.
 
 ## Key Features
 

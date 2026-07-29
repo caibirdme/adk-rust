@@ -27,6 +27,12 @@ pub struct OpenAICompatibleConfig {
     /// Optional API base URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Optional complete Chat Completions API URL.
+    ///
+    /// When set, this URL is used as-is instead of appending
+    /// `/chat/completions` to `base_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
     /// Optional organization ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub organization_id: Option<String>,
@@ -48,6 +54,7 @@ impl OpenAICompatibleConfig {
             api_key: api_key.into(),
             model: model.into(),
             base_url: None,
+            api_url: None,
             organization_id: None,
             project_id: None,
             reasoning_effort: None,
@@ -62,8 +69,30 @@ impl OpenAICompatibleConfig {
     }
 
     /// Set a custom API base URL.
+    ///
+    /// The client appends `/chat/completions`. Use
+    /// [`with_api_url`](Self::with_api_url) when the router uses another path.
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = Some(base_url.into());
+        self
+    }
+
+    /// Set the complete Chat Completions API URL.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use adk_model::openai_compatible::OpenAICompatibleConfig;
+    ///
+    /// let config = OpenAICompatibleConfig::new("key", "model")
+    ///     .with_api_url("http://router.internal/custom/invoke");
+    /// assert_eq!(
+    ///     config.api_url.as_deref(),
+    ///     Some("http://router.internal/custom/invoke")
+    /// );
+    /// ```
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = Some(api_url.into());
         self
     }
 
@@ -228,7 +257,7 @@ impl OpenAICompatibleConfig {
 pub struct OpenAICompatible {
     http: reqwest::Client,
     api_key: String,
-    base_url: String,
+    api_url: String,
     model: String,
     provider_name: String,
     retry_config: RetryConfig,
@@ -241,11 +270,14 @@ impl OpenAICompatible {
     /// Create a new OpenAI-compatible client.
     pub fn new(config: OpenAICompatibleConfig) -> Result<Self, AdkError> {
         let base_url = config.base_url.unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+        let api_url = config
+            .api_url
+            .unwrap_or_else(|| format!("{}/chat/completions", base_url.trim_end_matches('/')));
 
         Ok(Self {
             http: reqwest::Client::new(),
             api_key: config.api_key,
-            base_url,
+            api_url,
             model: config.model,
             provider_name: config.provider_name,
             retry_config: RetryConfig::default(),
@@ -270,6 +302,11 @@ impl OpenAICompatible {
     /// Returns the current retry configuration.
     pub fn retry_config(&self) -> &RetryConfig {
         &self.retry_config
+    }
+
+    /// Return the complete Chat Completions API URL.
+    pub fn api_url(&self) -> &str {
+        &self.api_url
     }
 }
 
@@ -478,7 +515,7 @@ impl Llm for OpenAICompatible {
         let provider_name = self.provider_name.clone();
         let http = self.http.clone();
         let api_key = self.api_key.clone();
-        let base_url = self.base_url.clone();
+        let api_url = self.api_url.clone();
         let retry_config = self.retry_config.clone();
         let reasoning_effort = self.reasoning_effort.clone();
         let organization_id = self.organization_id.clone();
@@ -511,12 +548,10 @@ impl Llm for OpenAICompatible {
                     );
                 }
 
-                let url = format!("{base_url}/chat/completions");
-
                 // Retry covers only the initial HTTP request, not stream consumption.
                 let response = execute_with_retry(&retry_config, is_retryable_model_error, || {
                     let http = http.clone();
-                    let url = url.clone();
+                    let url = api_url.clone();
                     let api_key = api_key.clone();
                     let organization_id = organization_id.clone();
                     let body = body.clone();
@@ -778,13 +813,12 @@ impl Llm for OpenAICompatible {
                     let provider_name = provider_name.clone();
                     let http = http.clone();
                     let api_key = api_key.clone();
-                    let base_url = base_url.clone();
+                    let api_url = api_url.clone();
                     let body = request_body.clone();
                     let organization_id = organization_id.clone();
                     async move {
-                        let url = format!("{base_url}/chat/completions");
                         let http_resp =
-                            send_request(&http, &url, &api_key, &organization_id, &body, &provider_name)
+                            send_request(&http, &api_url, &api_key, &organization_id, &body, &provider_name)
                                 .await?;
 
                         let raw_json: serde_json::Value = http_resp.json().await.map_err(|e| {
@@ -843,6 +877,15 @@ mod tests {
 
         let client = OpenAICompatible::new(config).expect("client creation failed");
         assert!(client.parallel_tool_calls, "parallel_tool_calls should default to true in client");
+    }
+
+    #[test]
+    fn custom_api_url_replaces_the_chat_completions_endpoint() {
+        let config = OpenAICompatibleConfig::new("test-key", "test-model")
+            .with_api_url("http://router.internal/arbitrary/invoke");
+        let client = OpenAICompatible::new(config).expect("client creation failed");
+
+        assert_eq!(client.api_url, "http://router.internal/arbitrary/invoke");
     }
 
     #[test]

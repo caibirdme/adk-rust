@@ -126,6 +126,12 @@
 //!         .with_base_url("https://your-endpoint.com/v1")
 //!         .with_provider_name("my-provider"),
 //! ).unwrap();
+//!
+//! // Routers with a non-standard Chat Completions path
+//! let model = OpenAICompatible::new(
+//!     OpenAICompatibleConfig::new("your-api-key", "your-model")
+//!         .with_api_url("http://router.internal/custom/invoke"),
+//! ).unwrap();
 //! ```
 //!
 //! ### Amazon Bedrock

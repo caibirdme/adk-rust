@@ -33,6 +33,9 @@ pub struct OpenAIConfig {
     /// Optional custom base URL for OpenAI-compatible APIs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Optional complete Chat Completions API URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
     /// Reasoning effort for OpenAI reasoning models (o1, o3, etc.).
     ///
     /// When set, the `reasoning_effort` field is included in the API request.
@@ -49,6 +52,7 @@ impl Default for OpenAIConfig {
             organization_id: None,
             project_id: None,
             base_url: None,
+            api_url: None,
             reasoning_effort: None,
         }
     }
@@ -83,6 +87,25 @@ impl OpenAIConfig {
     /// Set the project ID.
     pub fn with_project(mut self, project_id: impl Into<String>) -> Self {
         self.project_id = Some(project_id.into());
+        self
+    }
+
+    /// Set the complete Chat Completions API URL.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use adk_model::openai::OpenAIConfig;
+    ///
+    /// let config = OpenAIConfig::new("key", "model")
+    ///     .with_api_url("http://router.internal/custom/invoke");
+    /// assert_eq!(
+    ///     config.api_url.as_deref(),
+    ///     Some("http://router.internal/custom/invoke")
+    /// );
+    /// ```
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = Some(api_url.into());
         self
     }
 
@@ -204,6 +227,12 @@ pub struct OpenAIResponsesConfig {
     /// Optional custom base URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Optional complete Responses API URL.
+    ///
+    /// When set, this URL is used as-is instead of appending `/responses` to
+    /// `base_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
     /// Reasoning effort for o-series models.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
@@ -236,6 +265,7 @@ impl OpenAIResponsesConfig {
             organization_id: None,
             project_id: None,
             base_url: None,
+            api_url: None,
             reasoning_effort: None,
             reasoning_summary: None,
             transport: None,
@@ -263,6 +293,30 @@ impl OpenAIResponsesConfig {
     #[must_use]
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = Some(base_url.into());
+        self
+    }
+
+    /// Set the complete Responses API URL.
+    ///
+    /// This takes precedence over [`Self::with_base_url`] for model requests
+    /// and accepts both HTTP and HTTPS endpoints.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use adk_model::openai::OpenAIResponsesConfig;
+    ///
+    /// let config = OpenAIResponsesConfig::new("router-key", "router-model")
+    ///     .with_api_url("http://router.internal/custom/invoke");
+    ///
+    /// assert_eq!(
+    ///     config.api_url.as_deref(),
+    ///     Some("http://router.internal/custom/invoke")
+    /// );
+    /// ```
+    #[must_use]
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = Some(api_url.into());
         self
     }
 

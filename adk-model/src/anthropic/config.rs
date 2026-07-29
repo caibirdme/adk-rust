@@ -74,6 +74,12 @@ pub struct AnthropicConfig {
     /// Optional custom base URL (for proxies, Ollama, Vercel Gateway, etc.).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Optional complete URL for Messages API requests.
+    ///
+    /// When set, the client uses this URL as-is instead of appending
+    /// `/v1/messages` to `base_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
 
     /// Enable prompt caching with `cache_control` blocks.
     ///
@@ -144,6 +150,7 @@ impl Default for AnthropicConfig {
             model: "claude-sonnet-4-6".to_string(),
             max_tokens: default_max_tokens(),
             base_url: None,
+            api_url: None,
             prompt_caching: true,
             thinking: None,
             effort: None,
@@ -171,9 +178,34 @@ impl AnthropicConfig {
         self
     }
 
-    /// Set a custom base URL.
+    /// Set a custom API base URL.
+    ///
+    /// The client appends `/v1/messages` for model requests. Use
+    /// [`with_api_url`](Self::with_api_url) when the router uses another path.
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = Some(base_url.into());
+        self
+    }
+
+    /// Set the complete URL for Messages API requests.
+    ///
+    /// The URL is used as-is, so router-specific paths can be configured
+    /// without an automatically appended suffix.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use adk_model::anthropic::AnthropicConfig;
+    ///
+    /// let config = AnthropicConfig::new("key", "model")
+    ///     .with_api_url("http://router.internal/custom/invoke");
+    /// assert_eq!(
+    ///     config.api_url.as_deref(),
+    ///     Some("http://router.internal/custom/invoke")
+    /// );
+    /// ```
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = Some(api_url.into());
         self
     }
 

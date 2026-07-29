@@ -22,6 +22,7 @@ mod openai_client_streaming_exploration {
             api_key: "test-key".to_string(),
             model: "o3".to_string(),
             base_url: Some(base_url.to_string()),
+            api_url: None,
             organization_id: None,
             project_id: None,
             reasoning_effort: None,

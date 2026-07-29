@@ -28,6 +28,7 @@ LLM model integrations for Rust Agent Development Kit (ADK-Rust) with Gemini, Op
 - **Azure AI Inference** - Azure-hosted models (Cohere, Llama, Mistral, etc.)
 - **Streaming** - Real-time response streaming for all providers
 - **Multimodal** - Text, images, audio, video, and PDF input
+- **Custom routers** - Complete model API URLs over HTTP or HTTPS, without forced path suffixes
 
 The crate implements the `Llm` trait from `adk-core`, allowing models to be used interchangeably.
 
@@ -204,6 +205,15 @@ use adk_model::openai::{
 let config = OpenAIResponsesConfig::new(api_key, "o4-mini")
     .with_reasoning_effort(ReasoningEffort::Medium)
     .with_reasoning_summary(ReasoningSummary::Detailed);
+let model = OpenAIResponsesClient::new(config)?;
+```
+
+For routers with a non-standard Responses path, set the complete HTTP or HTTPS
+endpoint. ADK-Rust sends the request to this URL without appending `/responses`:
+
+```rust
+let config = OpenAIResponsesConfig::new("router-key", "router-model")
+    .with_api_url("http://router.internal/custom/invoke");
 let model = OpenAIResponsesClient::new(config)?;
 ```
 

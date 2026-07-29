@@ -253,6 +253,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Model router API URLs are fully configurable.** `AnthropicConfig`,
+  `OpenAIConfig`, `OpenAIResponsesConfig`, `OpenAICompatibleConfig`,
+  `DeepSeekConfig`, and `GroqConfig` provide `with_api_url` overrides that use
+  a router endpoint as-is instead of forcing `/v1/messages`, `/responses`, or
+  `/chat/completions`. Model-routing URLs accept both HTTP and HTTPS so
+  private-network routers without TLS termination are supported.
+
 - **OpenAI integrations now use `async-openai` 0.41.** Chat Completions,
   Responses, and Realtime integrations adopt the current 0.41 types and
   transport dependencies.

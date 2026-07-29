@@ -1,6 +1,6 @@
 //! Groq client implementation.
 
-use super::config::{GROQ_API_BASE, GroqConfig};
+use super::config::GroqConfig;
 use super::convert::{self, ChatCompletionRequest, ChatCompletionResponse};
 use crate::retry::{RetryConfig, execute_with_retry, is_retryable_model_error};
 use adk_core::{
@@ -74,8 +74,7 @@ impl GroqClient {
 
     /// Build the API URL for chat completions.
     fn api_url(&self) -> String {
-        let base = self.config.base_url.as_deref().unwrap_or(GROQ_API_BASE);
-        format!("{}/chat/completions", base.trim_end_matches('/'))
+        self.config.effective_api_url()
     }
 
     /// Build a chat completion request from an LLM request.

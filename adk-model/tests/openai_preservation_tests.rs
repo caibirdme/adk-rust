@@ -120,6 +120,38 @@ mod preservation {
         assert_eq!(usage.total_token_count, 8);
     }
 
+    #[tokio::test]
+    async fn complete_api_url_is_used_without_an_appended_suffix() {
+        let server = MockServer::start().await;
+        let body = serde_json::json!({
+            "id": "chatcmpl-custom-path",
+            "object": "chat.completion",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "ok" },
+                "finish_reason": "stop"
+            }]
+        });
+
+        Mock::given(method("POST"))
+            .and(path("/router/arbitrary/invoke"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let config = OpenAICompatibleConfig::new("test-key", "gpt-4o")
+            .with_api_url(format!("{}/router/arbitrary/invoke", server.uri()));
+        let client = OpenAICompatible::new(config).expect("client creation should succeed");
+        let mut stream = client
+            .generate_content(make_request(), false)
+            .await
+            .expect("custom API URL request should succeed");
+
+        assert!(stream.next().await.transpose().unwrap().is_some());
+        server.verify().await;
+    }
+
     // ── Test 3b: Non-streaming tool calls ───────────────────────────────
     //
     // **Validates: Requirements 3.2**

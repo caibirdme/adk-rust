@@ -15,10 +15,9 @@
 //! 1. Builder: `Anthropic::new(key)?.with_base_url(url)?`
 //! 2. Env var: `ANTHROPIC_BASE_URL=https://...`
 //!
-//! Both paths reject base URLs that would send the API key in cleartext: only
-//! `https://`, or `http://` bound to loopback (localhost, 127.0.0.1, [::1]), is
-//! accepted. A rejected `ANTHROPIC_BASE_URL` makes `Anthropic::new` fail rather
-//! than silently falling back to the default endpoint.
+//! Both HTTP and HTTPS URLs are accepted, including private-network HTTP
+//! routers. Invalid or unsupported URL schemes make `Anthropic::new` fail
+//! rather than silently falling back to the default endpoint.
 //!
 //! Run: `ANTHROPIC_API_KEY=sk-... cargo run -p adk-anthropic --example anthropic_custom_base_url`
 

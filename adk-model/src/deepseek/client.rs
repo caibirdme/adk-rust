@@ -97,8 +97,7 @@ impl DeepSeekClient {
 
     /// Build the API URL for chat completions.
     fn api_url(&self) -> String {
-        let base = self.config.effective_base_url();
-        format!("{}/chat/completions", base.trim_end_matches('/'))
+        self.config.effective_api_url()
     }
 
     /// Build a chat completion request from an LLM request.

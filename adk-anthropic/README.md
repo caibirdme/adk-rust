@@ -176,7 +176,7 @@ This crate was forked from [claudius](https://github.com/crisogray/claudius) v0.
 
 The following components originate from claudius and form the foundation of `adk-anthropic`:
 
-- **HTTP client** (`client.rs`) — the `Anthropic` struct, request execution, retry logic, custom base URL support
+- **HTTP client** (`client.rs`) — the `Anthropic` struct, request execution, retry logic, custom base URL and complete Messages API URL support
 - **SSE streaming** (`sse.rs`) — Server-Sent Events parser for streaming responses
 - **Accumulating stream** (`accumulating_stream.rs`) — stream accumulator for assembling complete messages from SSE deltas
 - **Backoff** (`backoff.rs`) — exponential backoff with jitter for retryable errors

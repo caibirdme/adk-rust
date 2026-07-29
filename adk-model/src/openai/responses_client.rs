@@ -7,6 +7,7 @@ use adk_core::{
     AdkError, Content, ErrorCategory, ErrorComponent, Llm, LlmRequest, LlmResponse,
     LlmResponseStream, Part,
 };
+use async_openai::traits::RequestOptionsBuilder;
 use async_stream::try_stream;
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -37,6 +38,8 @@ pub struct OpenAIResponsesClient {
     api_key: String,
     /// Base URL for the API (defaults to `https://api.openai.com/v1`).
     base_url: String,
+    /// Request path for the Responses model endpoint.
+    responses_path: String,
     /// Whether Open Responses mode is enabled for third-party compatibility.
     ///
     /// When `true`, relaxes strict OpenAI field validation and allows
@@ -50,15 +53,16 @@ impl OpenAIResponsesClient {
     /// # Errors
     ///
     /// Returns `AdkError` with `InvalidInput` if `api_key` is empty and
-    /// Open Responses mode is not enabled with a custom base URL.
+    /// Open Responses mode is not enabled with a custom endpoint, or if
+    /// `api_url` is not an absolute HTTP or HTTPS URL.
     pub fn new(config: OpenAIResponsesConfig) -> Result<Self, AdkError> {
         let open_responses_mode = config.open_responses_mode.unwrap_or(false);
 
         // In Open Responses mode with a custom base URL, allow empty API keys
         // since third-party providers (LM Studio, Ollama, vLLM) may not require
         // OpenAI-specific authentication.
-        let has_custom_base_url = config.base_url.is_some();
-        if config.api_key.is_empty() && !(open_responses_mode && has_custom_base_url) {
+        let has_custom_endpoint = config.base_url.is_some() || config.api_url.is_some();
+        if config.api_key.is_empty() && !(open_responses_mode && has_custom_endpoint) {
             return Err(AdkError::new(
                 ErrorComponent::Model,
                 ErrorCategory::InvalidInput,
@@ -77,18 +81,20 @@ impl OpenAIResponsesClient {
             config.api_key.clone()
         };
 
+        let base_url =
+            config.base_url.clone().unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+        let (responses_api_base, responses_path) = match config.api_url.as_deref() {
+            Some(api_url) => split_api_url(api_url)?,
+            None => (base_url.clone(), "/responses".to_string()),
+        };
+
         let mut openai_config =
             async_openai::config::OpenAIConfig::new().with_api_key(&effective_api_key);
         if let Some(org_id) = &config.organization_id {
             openai_config = openai_config.with_org_id(org_id);
         }
-        if let Some(base_url) = &config.base_url {
-            openai_config = openai_config.with_api_base(base_url);
-        }
+        openai_config = openai_config.with_api_base(responses_api_base);
         let client = async_openai::Client::with_config(openai_config);
-
-        let base_url =
-            config.base_url.clone().unwrap_or_else(|| "https://api.openai.com/v1".to_string());
 
         Ok(Self {
             client,
@@ -99,6 +105,7 @@ impl OpenAIResponsesClient {
             http: reqwest::Client::new(),
             api_key: config.api_key,
             base_url,
+            responses_path,
             open_responses_mode,
         })
     }
@@ -279,6 +286,8 @@ impl Llm for OpenAIResponsesClient {
             let event_stream = self
                 .client
                 .responses()
+                .path(&self.responses_path)
+                .map_err(map_openai_error)?
                 .create_stream(create_request)
                 .await
                 .map_err(map_openai_error)?;
@@ -404,6 +413,7 @@ impl Llm for OpenAIResponsesClient {
             // Non-streaming path
             let client = self.client.clone();
             let retry_config = self.retry_config.clone();
+            let responses_path = self.responses_path.clone();
 
             let response_stream = try_stream! {
                 let response = execute_with_retry(
@@ -412,9 +422,12 @@ impl Llm for OpenAIResponsesClient {
                     || {
                         let client = client.clone();
                         let req = create_request.clone();
+                        let responses_path = responses_path.clone();
                         async move {
                             client
                                 .responses()
+                                .path(responses_path)
+                                .map_err(map_openai_error)?
                                 .create(req)
                                 .await
                                 .map_err(map_openai_error)
@@ -432,6 +445,49 @@ impl Llm for OpenAIResponsesClient {
             Ok(crate::usage_tracking::with_usage_tracking(Box::pin(response_stream), usage_span))
         }
     }
+}
+
+fn split_api_url(api_url: &str) -> Result<(String, String), AdkError> {
+    let url = reqwest::Url::parse(api_url).map_err(|error| {
+        AdkError::new(
+            ErrorComponent::Model,
+            ErrorCategory::InvalidInput,
+            "model.openai_responses.invalid_api_url",
+            format!(
+                "OpenAI Responses API URL '{api_url}' is invalid: {error}. Use an absolute HTTP or HTTPS URL."
+            ),
+        )
+        .with_provider("openai-responses")
+    })?;
+
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() || url.fragment().is_some()
+    {
+        return Err(AdkError::new(
+            ErrorComponent::Model,
+            ErrorCategory::InvalidInput,
+            "model.openai_responses.invalid_api_url",
+            format!(
+                "OpenAI Responses API URL '{api_url}' must be an absolute HTTP or HTTPS URL without a fragment."
+            ),
+        )
+        .with_provider("openai-responses"));
+    }
+
+    let mut origin = url.clone();
+    origin.set_path("");
+    origin.set_query(None);
+    origin.set_fragment(None);
+
+    let mut path = url.path().to_string();
+    if path.is_empty() {
+        path.push('/');
+    }
+    if let Some(query) = url.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+
+    Ok((origin.as_str().trim_end_matches('/').to_string(), path))
 }
 
 #[cfg(test)]
@@ -492,7 +548,7 @@ mod tests {
 
     #[test]
     fn test_new_rejects_empty_api_key_with_open_responses_mode_but_no_base_url() {
-        // Open Responses mode alone is not enough — a custom base URL is also required
+        // Open Responses mode alone is not enough — a custom endpoint is also required
         let config = OpenAIResponsesConfig::new("", "local-model").with_open_responses_mode(true);
         let result = OpenAIResponsesClient::new(config);
         match result {
@@ -509,6 +565,40 @@ mod tests {
             .with_base_url("http://localhost:1234/v1");
         let result = OpenAIResponsesClient::new(config);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_new_allows_empty_api_key_with_open_responses_mode_and_api_url() {
+        let config = OpenAIResponsesConfig::new("", "local-model")
+            .with_open_responses_mode(true)
+            .with_api_url("http://router.internal/custom/invoke?tenant=test");
+        let client = OpenAIResponsesClient::new(config).expect("API URL should be accepted");
+
+        assert_eq!(client.responses_path, "/custom/invoke?tenant=test");
+    }
+
+    #[test]
+    fn test_new_rejects_non_http_api_url() {
+        let config =
+            OpenAIResponsesConfig::new("sk-test", "local-model").with_api_url("file:///tmp/router");
+        let result = OpenAIResponsesClient::new(config);
+
+        match result {
+            Err(error) => assert_eq!(error.code, "model.openai_responses.invalid_api_url"),
+            Ok(_) => panic!("expected error for a non-HTTP API URL"),
+        }
+    }
+
+    #[test]
+    fn test_new_rejects_api_url_fragment() {
+        let config = OpenAIResponsesConfig::new("sk-test", "local-model")
+            .with_api_url("http://router.internal/custom/invoke#fragment");
+        let result = OpenAIResponsesClient::new(config);
+
+        match result {
+            Err(error) => assert_eq!(error.code, "model.openai_responses.invalid_api_url"),
+            Ok(_) => panic!("expected error for an API URL fragment"),
+        }
     }
 
     #[test]

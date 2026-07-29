@@ -283,6 +283,22 @@ let config = OpenAIConfig::compatible(
 let model = OpenAIClient::new(config)?;
 ```
 
+For routers whose Chat Completions path is not `/chat/completions`, configure
+the complete request URL:
+
+```rust
+let config = OpenAIConfig::new("router-key", "router-model")
+    .with_api_url("http://router.internal/custom/invoke");
+let model = OpenAIClient::new(config)?;
+```
+
+The complete URL is used as-is. `OpenAICompatibleConfig`, `DeepSeekConfig`, and
+`GroqConfig` provide the same `with_api_url` override. Both HTTP and HTTPS URLs
+are supported.
+
+`OpenAIResponsesConfig::with_api_url` provides the same exact-endpoint behavior
+for the Responses API, without forcing a `/responses` suffix.
+
 > **Note**: Structured output (`output_schema`) requires backend support. Native OpenAI fully supports it; local servers may have limited support.
 
 ### Gemini via the OpenAI-Compatible Endpoint

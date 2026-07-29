@@ -44,6 +44,11 @@ impl AnthropicClient {
                 AdkError::model(format!("Invalid Anthropic base URL '{base_url}': {e}"))
             })?;
         }
+        if let Some(api_url) = &config.api_url {
+            client = client.with_api_url(api_url.clone()).map_err(|e| {
+                AdkError::model(format!("Invalid Anthropic API URL '{api_url}': {e}"))
+            })?;
+        }
 
         Ok(Self {
             client,
@@ -809,6 +814,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(client.client.base_url(), "https://gateway.example.test/anthropic");
+    }
+
+    #[test]
+    fn custom_api_url_reaches_the_underlying_anthropic_client() {
+        let client = AnthropicClient::new(
+            AnthropicConfig::new("test-key", "claude-sonnet-4-6")
+                .with_api_url("http://router.internal.example.test/custom/claude"),
+        )
+        .unwrap();
+
+        assert_eq!(client.client.api_url(), "http://router.internal.example.test/custom/claude");
     }
 
     /// Requirement 1.1: System-role content extracted to system parameter.

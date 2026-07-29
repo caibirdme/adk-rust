@@ -62,17 +62,23 @@ pub struct WsTransport {
 impl WsTransport {
     /// Establish a new WebSocket connection to the OpenAI Responses API.
     ///
-    /// The WebSocket URL is derived from the configured base URL by replacing
-    /// `https://` with `wss://` and appending `/v1/responses`. The API key is
-    /// sent as a bearer token in the initial handshake headers.
+    /// The WebSocket URL is derived from the configured API URL or base URL by
+    /// replacing `https://` with `wss://` and `http://` with `ws://`. A
+    /// configured API URL keeps its exact path; a base URL receives the
+    /// standard Responses suffix. The API key is sent as a bearer token in the
+    /// initial handshake headers.
     ///
     /// # Errors
     ///
     /// Returns `AdkError` with category `Unavailable` if the connection fails.
     pub async fn connect(config: &OpenAIResponsesConfig) -> Result<Self, AdkError> {
-        let base_url = config.base_url.as_deref().unwrap_or("https://api.openai.com/v1");
-
-        let ws_url = derive_ws_url(base_url);
+        let ws_url = match config.api_url.as_deref() {
+            Some(api_url) => replace_http_scheme(api_url),
+            None => {
+                let base_url = config.base_url.as_deref().unwrap_or("https://api.openai.com/v1");
+                derive_ws_url(base_url)
+            }
+        };
 
         let ws_stream = establish_connection(&ws_url, &config.api_key).await?;
 
@@ -344,13 +350,7 @@ impl WsTransport {
 /// Replaces `https://` with `wss://` (or `http://` with `ws://`) and
 /// ensures the path ends with `/responses`.
 fn derive_ws_url(base_url: &str) -> String {
-    let ws_base = if base_url.starts_with("https://") {
-        base_url.replacen("https://", "wss://", 1)
-    } else if base_url.starts_with("http://") {
-        base_url.replacen("http://", "ws://", 1)
-    } else {
-        format!("wss://{base_url}")
-    };
+    let ws_base = replace_http_scheme(base_url);
 
     // Strip trailing slash and ensure /responses path
     let trimmed = ws_base.trim_end_matches('/');
@@ -360,6 +360,16 @@ fn derive_ws_url(base_url: &str) -> String {
         format!("{trimmed}/responses")
     } else {
         format!("{trimmed}/v1/responses")
+    }
+}
+
+fn replace_http_scheme(url: &str) -> String {
+    if url.starts_with("https://") {
+        url.replacen("https://", "wss://", 1)
+    } else if url.starts_with("http://") {
+        url.replacen("http://", "ws://", 1)
+    } else {
+        format!("wss://{url}")
     }
 }
 
@@ -507,5 +517,27 @@ fn parse_completed_response(response_json: &serde_json::Value) -> LlmResponse {
                 ..Default::default()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{derive_ws_url, replace_http_scheme};
+
+    #[test]
+    fn exact_api_url_keeps_path_and_query_when_switching_to_ws() {
+        assert_eq!(
+            replace_http_scheme("http://router.internal/custom/invoke?tenant=test"),
+            "ws://router.internal/custom/invoke?tenant=test"
+        );
+        assert_eq!(
+            replace_http_scheme("https://router.internal/custom/invoke"),
+            "wss://router.internal/custom/invoke"
+        );
+    }
+
+    #[test]
+    fn base_url_receives_standard_responses_path() {
+        assert_eq!(derive_ws_url("http://router.internal/v1"), "ws://router.internal/v1/responses");
     }
 }

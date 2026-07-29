@@ -15,6 +15,9 @@ pub struct GroqConfig {
     /// Optional custom base URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Optional complete Chat Completions API URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
     /// Enable reasoning mode (include_reasoning).
     #[serde(default)]
     pub reasoning_enabled: bool,
@@ -29,6 +32,7 @@ impl Default for GroqConfig {
             api_key: String::new(),
             model: "llama-3.3-70b-versatile".to_string(),
             base_url: None,
+            api_url: None,
             reasoning_enabled: false,
             max_tokens: None,
         }
@@ -79,8 +83,47 @@ impl GroqConfig {
         self
     }
 
+    /// Set the complete Chat Completions API URL.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use adk_model::groq::GroqConfig;
+    ///
+    /// let config = GroqConfig::new("key", "model")
+    ///     .with_api_url("http://router.internal/custom/invoke");
+    /// assert_eq!(
+    ///     config.api_url.as_deref(),
+    ///     Some("http://router.internal/custom/invoke")
+    /// );
+    /// ```
+    pub fn with_api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = Some(api_url.into());
+        self
+    }
+
     /// Get the effective base URL.
     pub fn effective_base_url(&self) -> &str {
         self.base_url.as_deref().unwrap_or(GROQ_API_BASE)
+    }
+
+    /// Return the complete Chat Completions API URL.
+    pub(crate) fn effective_api_url(&self) -> String {
+        self.api_url.clone().unwrap_or_else(|| {
+            format!("{}/chat/completions", self.effective_base_url().trim_end_matches('/'))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_api_url_overrides_chat_completions_path() {
+        let config =
+            GroqConfig::llama70b("key").with_api_url("http://router.internal/arbitrary/groq");
+
+        assert_eq!(config.effective_api_url(), "http://router.internal/arbitrary/groq");
     }
 }
