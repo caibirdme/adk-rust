@@ -1070,7 +1070,7 @@ mod tests {
             serde_json::json!({
                 "built_in_tools": [
                     {
-                        "type": "web_fetch_20250910"
+                        "type": "not_a_real_anthropic_tool"
                     }
                 ]
             }),
@@ -1086,6 +1086,33 @@ mod tests {
         .expect_err("invalid built-in tool should fail");
 
         assert_eq!(error.code, "model.anthropic.invalid_tool");
+    }
+
+    #[test]
+    fn test_web_fetch_extension_builtin_tool_is_accepted() {
+        let mut request = make_request(vec![]);
+        let mut extensions = serde_json::Map::new();
+        extensions.insert(
+            "anthropic".to_string(),
+            serde_json::json!({
+                "built_in_tools": [
+                    {
+                        "type": "web_fetch_20250910"
+                    }
+                ]
+            }),
+        );
+        request.config = Some(GenerateContentConfig { extensions, ..Default::default() });
+
+        let params = AnthropicClient::build_message_params(
+            "claude-sonnet-4-5-20250929",
+            4096,
+            &request,
+            &AnthropicConfig::default(),
+        )
+        .expect("web fetch built-in tool should be accepted");
+
+        assert_eq!(params.tools, Some(vec![adk_anthropic::ToolUnionParam::new_web_fetch_tool()]));
     }
 
     /// Requirement 3.3: Ping events are treated as keep-alive no-ops and don't produce
